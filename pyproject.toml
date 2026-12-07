@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chitalka"
+description = "Читалка FB2 для Windows: открывает книги по двойному щелчку и сразу после скачивания"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+dynamic = ["version"]
+dependencies = [
+    "lxml>=5.0",
+    "beautifulsoup4>=4.12",
+    "markdown-it-py>=3.0",
+    "mdit-py-plugins>=0.4",
+    "pillow>=10.0",
+    "pywebview>=5.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pyinstaller>=6.0"]
+
+[project.scripts]
+chitalka = "chitalka.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "chitalka.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+chitalka = ["web/*", "assets/*.ico"]
+knigovert = ["assets/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::bs4.XMLParsedAsHTMLWarning"]
