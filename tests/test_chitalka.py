@@ -141,3 +141,50 @@ def test_render_explains_pdf(tmp_path):
 def test_watcher_opens_epub_but_not_txt():
     assert is_book_file("Роман.epub")
     assert not is_book_file("заметки.txt")
+
+
+def test_voices_list_and_refuse_missing(tmp_path):
+    from chitalka.voices import VOICES, Voices
+
+    voices = Voices(tmp_path / "voices")
+    listing = voices.listing()
+    assert [item["id"] for item in listing] == [f"piper:{name}" for name in VOICES]
+    assert not any(item["installed"] for item in listing)
+    with pytest.raises(FileNotFoundError):
+        voices.synthesize("irina", "Привет")
+    with pytest.raises(FileNotFoundError):
+        voices.synthesize("../../secret", "Привет")
+
+
+def test_voice_download_failure_is_reported(tmp_path, monkeypatch):
+    import chitalka.voices as module
+
+    monkeypatch.setattr(module, "BASE_URL", "http://127.0.0.1:9/{name}.onnx")  # закрытый порт
+    voices = module.Voices(tmp_path / "voices")
+    voices.download("denis")
+    for _ in range(100):
+        if "denis" not in voices.progress:
+            break
+        import time
+        time.sleep(0.05)
+    item = next(item for item in voices.listing() if item["id"] == "piper:denis")
+    assert not item["installed"] and item["error"]
+    assert not list((tmp_path / "voices").glob("*.onnx*"))
+
+
+def test_server_tts_routes(tmp_path):
+    from chitalka.voices import Voices
+
+    reader = Reader(Store(tmp_path / "state"))
+    reader.voices = Voices(tmp_path / "voices")  # не трогаем голоса, скачанные на этом компьютере
+    server, port = start_server(reader)
+    try:
+        assert len(json.loads(_call(port, "/api/voices"))) == 4
+        with pytest.raises(urllib.error.HTTPError) as error:
+            _call(port, "/api/tts", {"name": "irina", "text": "Привет"})
+        assert error.value.code == 404
+        with pytest.raises(urllib.error.HTTPError) as error:
+            _call(port, "/api/tts", {"name": "irina", "text": ""})
+        assert error.value.code == 400
+    finally:
+        server.shutdown()

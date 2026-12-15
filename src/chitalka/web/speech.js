@@ -1,5 +1,6 @@
 "use strict";
-// Озвучка книги. На компьютере читают голоса Windows через speechSynthesis,
+// Озвучка книги. На компьютере читают голоса Windows (speechSynthesis) или нейронные
+// голоса Piper (их озвучивает программа, страница только проигрывает звук);
 // на телефоне — служба Android (ChitalkaAndroid): она играет и при выключенном экране.
 
 const RATES = [1, 1.25, 1.5, 1.75, 2, 0.75];
@@ -94,6 +95,170 @@ class WebSpeech {
   }
 }
 
+// --- Голоса Piper: звук готовит программа, страница проигрывает ---
+
+class PiperSpeech extends WebSpeech {
+  constructor() {
+    super();
+    this.audio = new Audio();
+    this.audio.preservesPitch = true;
+    this.audioPos = -1;
+    this.cache = new Map();
+    this.onError = null;
+  }
+
+  available() { return true; }
+
+  start(items, options) {
+    this.clearCache();
+    super.start(items, options);
+  }
+
+  clearCache() {
+    for (const promise of this.cache.values()) promise.then((url) => URL.revokeObjectURL(url), () => {});
+    this.cache.clear();
+    this.audioPos = -1;
+  }
+
+  fetchAudio(pos) {
+    const item = this.items[pos];
+    if (!item) return null;
+    if (!this.cache.has(pos)) {
+      const promise = fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: this.voice, text: item.text }),
+      }).then((response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.blob();
+      }).then((blob) => URL.createObjectURL(blob));
+      promise.catch(() => this.cache.delete(pos));
+      this.cache.set(pos, promise);
+    }
+    return this.cache.get(pos);
+  }
+
+  // Держим готовыми пару абзацев вперёд, чтобы между ними не было пауз.
+  prefetch() {
+    for (const [pos, promise] of this.cache) {
+      if (pos < this.pos - 1 || pos > this.pos + 3) {
+        promise.then((url) => URL.revokeObjectURL(url), () => {});
+        this.cache.delete(pos);
+      }
+    }
+    for (let k = 1; k <= 2; k++) this.fetchAudio(this.pos + k);
+  }
+
+  async speak() {
+    const token = ++this.token;
+    this.audio.pause();
+    const pos = this.pos;
+    if (!this.items[pos]) { this.state = "stopped"; return; }
+    this.state = "playing";
+    let url;
+    try {
+      const pending = this.fetchAudio(pos);
+      this.prefetch();
+      url = await pending;
+    } catch (error) {
+      if (token !== this.token) return;
+      this.state = "paused";
+      if (this.onError) this.onError(error.message === "404" ? "Голос ещё не скачан." : "Голос не смог прочитать этот абзац.");
+      return;
+    }
+    if (token !== this.token) return;
+    this.audioPos = pos;
+    this.audio.src = url;
+    this.audio.playbackRate = this.rate;
+    this.audio.onended = () => {
+      if (token === this.token && this.state === "playing") { this.pos++; this.speak(); }
+    };
+    this.audio.play().catch(() => {});
+  }
+
+  pause() { this.token++; this.state = "paused"; this.audio.pause(); }
+
+  resume() {
+    if (this.state === "stopped") return;
+    // Пауза посреди абзаца: продолжаем с того же места, а не с начала.
+    if (this.audioPos === this.pos && this.audio.src && !this.audio.ended && this.audio.currentTime > 0) {
+      const token = ++this.token;
+      this.state = "playing";
+      this.audio.onended = () => {
+        if (token === this.token && this.state === "playing") { this.pos++; this.speak(); }
+      };
+      this.audio.play().catch(() => {});
+    } else {
+      this.speak();
+    }
+  }
+
+  stop() { this.token++; this.state = "stopped"; this.audio.pause(); this.clearCache(); this.setSleep(0); }
+
+  setRate(rate) { this.rate = rate; this.audio.playbackRate = rate; }
+  setVoice(voice) { this.voice = voice; this.clearCache(); if (this.state === "playing") this.speak(); }
+}
+
+// На компьютере два движка: голоса Windows и Piper. Выбор голоса решает, какой читает.
+class DesktopSpeech {
+  constructor() {
+    this.web = new WebSpeech();
+    this.piper = new PiperSpeech();
+    this.engine = this.web;
+  }
+
+  static isPiper(voice) { return typeof voice === "string" && voice.startsWith("piper:"); }
+  pick(voice) { return DesktopSpeech.isPiper(voice) ? this.piper : this.web; }
+  inner(voice) { return DesktopSpeech.isPiper(voice) ? voice.slice(6) : voice; }
+
+  available() { return true; }
+
+  async voices() {
+    let piper = [];
+    try {
+      const response = await fetch("/api/voices");
+      if (response.ok) piper = await response.json();
+    } catch (error) { piper = []; }
+    const web = this.web.available() ? await this.web.voices() : [];
+    return piper.map((voice) => Object.assign({ lang: "ru-RU", piper: true }, voice)).concat(web);
+  }
+
+  start(items, options) {
+    this.engine.stop();
+    this.engine = this.pick(options.voice);
+    this.engine.start(items, Object.assign({}, options, { voice: this.inner(options.voice) }));
+  }
+
+  setVoice(voice) {
+    const next = this.pick(voice);
+    if (next === this.engine) { next.setVoice(this.inner(voice)); return; }
+    // Сменили Windows на Piper или обратно посреди чтения: продолжаем с того же абзаца.
+    const old = this.engine;
+    const status = old.status();
+    const items = old.items;
+    const pos = old.pos;
+    old.stop();
+    this.engine = next;
+    next.voice = this.inner(voice);
+    next.rate = old.rate;
+    if (status.state !== "stopped" && items.length) {
+      if (next === this.piper) next.clearCache();
+      next.items = items;
+      next.pos = pos;
+      next.state = "paused";
+      if (status.state === "playing") next.resume();
+    }
+  }
+
+  pause() { this.engine.pause(); }
+  resume() { this.engine.resume(); }
+  stop() { this.engine.stop(); }
+  step(direction) { this.engine.step(direction); }
+  setRate(rate) { this.web.rate = rate; this.piper.setRate(rate); if (this.engine === this.web) this.web.setRate(rate); }
+  setSleep(minutes) { this.engine.setSleep(minutes); }
+  status() { return this.engine.status(); }
+}
+
 // --- Голоса Android: служба приложения ---
 
 class AndroidSpeech {
@@ -116,7 +281,8 @@ class AndroidSpeech {
   status() { return JSON.parse(this.bridge.ttsStatus() || "{}"); }
 }
 
-const speech = window.ChitalkaAndroid ? new AndroidSpeech(window.ChitalkaAndroid) : new WebSpeech();
+const speech = window.ChitalkaAndroid ? new AndroidSpeech(window.ChitalkaAndroid) : new DesktopSpeech();
+if (speech.piper) speech.piper.onError = (message) => showVoiceHint(message);
 let speakingEl = null;
 let lastSpokenBlock = -1;
 let sleepIndex = 0;
@@ -187,33 +353,86 @@ function startListening() {
   updatePlayer();
 }
 
+let voiceList = [];
+let hintTimer = 0;
+
+function showVoiceHint(text) {
+  const hint = $("voice-hint");
+  hint.textContent = text || "";
+  hint.hidden = !text;
+}
+
+function voiceLabel(voice) {
+  if (!voice.piper) return `${voice.name} (${voice.lang})`;
+  if (voice.progress != null) return `${voice.name} — живой голос (скачивается ${Math.round(voice.progress * 100)}%)`;
+  if (!voice.installed) return `${voice.name} — живой голос (скачать ${voice.size} МБ)`;
+  return `${voice.name} — живой голос`;
+}
+
 async function fillVoices(attempt = 0) {
   if (!speech.available()) return;
   const voices = await speech.voices();
   // Движок речи Android просыпается не сразу: переспрашиваем, пока не появятся голоса.
   if (!voices.length && attempt < 8) { setTimeout(() => fillVoices(attempt + 1), 1500); return; }
+  voiceList = voices;
   const select = $("voice-select");
   select.textContent = "";
   const sorted = voices.slice().sort((a, b) => {
+    const pa = a.piper ? 0 : 1;
+    const pb = b.piper ? 0 : 1;
     const ra = a.lang.toLowerCase().startsWith("ru") ? 0 : 1;
     const rb = b.lang.toLowerCase().startsWith("ru") ? 0 : 1;
-    return ra - rb || a.name.localeCompare(b.name);
+    return pa - pb || ra - rb || (a.piper ? 0 : a.name.localeCompare(b.name));
   });
   const auto = document.createElement("option");
   auto.value = "";
-  auto.textContent = "Русский по умолчанию";
+  auto.textContent = window.ChitalkaAndroid ? "Русский по умолчанию" : "Голос Windows по умолчанию";
   select.appendChild(auto);
   for (const voice of sorted) {
     const option = document.createElement("option");
     option.value = voice.id;
-    option.textContent = `${voice.name} (${voice.lang})`;
+    option.textContent = voiceLabel(voice);
     select.appendChild(option);
   }
   select.value = settings.voice || "";
   $("voice-row").hidden = false;
+  watchDownloads();
+}
+
+// Пока голос скачивается, обновляем проценты; когда готов — можно слушать.
+function watchDownloads() {
+  clearTimeout(hintTimer);
+  const chosen = voiceList.find((voice) => voice.id === (settings.voice || ""));
+  if (chosen && chosen.piper) {
+    if (chosen.error) showVoiceHint(chosen.error);
+    else if (chosen.progress != null) showVoiceHint(`Голос скачивается: ${Math.round(chosen.progress * 100)}%. Это один раз, дальше он работает без интернета.`);
+    else if (chosen.installed && $("voice-hint").textContent.startsWith("Голос скачивается")) showVoiceHint("Голос готов: нажмите «Слушать».");
+  } else {
+    showVoiceHint("");
+  }
+  if (voiceList.some((voice) => voice.progress != null)) hintTimer = setTimeout(() => fillVoices(), 1000);
+}
+
+function chosenPiperMissing() {
+  const chosen = voiceList.find((voice) => voice.id === (settings.voice || ""));
+  return chosen && chosen.piper && !chosen.installed ? chosen : null;
+}
+
+async function downloadVoice(voice) {
+  await fetch("/api/voices/download", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: voice.id.slice(6) }),
+  });
+  await fillVoices();
 }
 
 $("btn-listen").addEventListener("click", () => {
+  const missing = chosenPiperMissing();
+  if (missing) {
+    // Голос ещё не скачан: качаем и подсказываем, а читать начнём, когда будет готов.
+    downloadVoice(missing);
+    setTimeout(() => togglePanel("settings", true), 0);
+    return;
+  }
   const status = speech.status();
   if (status.state === "playing" && (!status.key || status.key === state.book.key)) speech.pause();
   else if (status.state === "paused" && (!status.key || status.key === state.book.key)) speech.resume();
@@ -243,8 +462,16 @@ $("player").addEventListener("click", (event) => {
 });
 
 $("voice-select").addEventListener("change", (event) => {
-  changeSettings({ voice: event.target.value });
-  speech.setVoice(event.target.value);
+  const value = event.target.value;
+  changeSettings({ voice: value });
+  const voice = voiceList.find((item) => item.id === value);
+  if (voice && voice.piper && !voice.installed) {
+    speech.pause();
+    downloadVoice(voice);
+    return;
+  }
+  showVoiceHint("");
+  speech.setVoice(value);
 });
 
 function showRate() {

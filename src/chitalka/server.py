@@ -17,6 +17,7 @@ from . import APP_NAME
 from .register import needs_register, register
 from .render import Rendered, load
 from .store import Store, book_key
+from .voices import Voices
 
 if getattr(sys, "frozen", False):
     WEB_DIR = Path(getattr(sys, "_MEIPASS")) / "chitalka" / "web"
@@ -50,6 +51,7 @@ class Reader:
         self.pick_file: Optional[Callable[[], Optional[str]]] = None
         self.on_title: Optional[Callable[[str], None]] = None
         self.bring_to_front: Optional[Callable[[], None]] = None
+        self.voices = Voices()
         self.version = 0  # растёт, когда книгу сменили не со страницы: страница это замечает
 
     def hand_over(self, path: Optional[str]) -> bool:
@@ -160,6 +162,8 @@ def make_handler(reader: Reader, allowed_hosts: set[str]):
                 self._json(reader.state())
             elif route == "/api/version":
                 self._json({"version": reader.version})
+            elif route == "/api/voices":
+                self._json(reader.voices.listing())
             elif route == "/api/book":
                 current = reader.current
                 if current is None:
@@ -190,6 +194,23 @@ def make_handler(reader: Reader, allowed_hosts: set[str]):
                 self._json({"ok": True})
             elif route == "/api/settings":
                 self._json(reader.store.update_settings(data))
+            elif route == "/api/voices/download":
+                reader.voices.download(str(data.get("name", "")))
+                self._json({"ok": True})
+            elif route == "/api/tts":
+                text = data.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    self.send_error(400)
+                    return
+                try:
+                    audio = reader.voices.synthesize(str(data.get("name", "")), text[:5000])
+                except FileNotFoundError:
+                    self.send_error(404)
+                    return
+                except Exception:  # noqa: BLE001 — сбой синтеза не должен ронять сервер
+                    self.send_error(500)
+                    return
+                self._send(audio, "audio/wav")
             elif route == "/api/register":
                 try:
                     self._json({"ok": True, "message": register()})
