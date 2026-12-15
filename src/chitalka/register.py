@@ -11,6 +11,10 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 ZIP_VERB = r"Software\Classes\SystemFileAssociations\.zip\shell\Chitalka"
 APP_KEY = r"Software\Classes\Applications\Chitalka.exe"
 USER_CHOICE = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.fb2\UserChoice"
+# Эти типы Читалка забирает себе по умолчанию.
+OWN_TYPES = (".fb2", ".epub")
+# Эти принадлежат Блокноту, Word и браузеру: Читалка только появляется в «Открыть с помощью».
+EXTRA_TYPES = (".txt", ".docx", ".html", ".htm", ".md")
 
 
 def _exe() -> Path:
@@ -95,13 +99,15 @@ def register() -> str:
     exe = _exe()
     hkcu = winreg.HKEY_CURRENT_USER
     open_cmd = f'"{exe}" "%1"'
-    _set(hkcu, rf"Software\Classes\{PROG_ID}", {"": "Книга FB2", "FriendlyTypeName": "Книга FB2"})
+    _set(hkcu, rf"Software\Classes\{PROG_ID}", {"": "Книга", "FriendlyTypeName": "Книга"})
     _set(hkcu, rf"Software\Classes\{PROG_ID}\DefaultIcon", {"": f'"{exe}",0'})
     _set(hkcu, rf"Software\Classes\{PROG_ID}\shell\open\command", {"": open_cmd})
     _set(hkcu, r"Software\Classes\.fb2", {"": PROG_ID, "Content Type": "application/x-fictionbook+xml"})
-    _set(hkcu, r"Software\Classes\.fb2\OpenWithProgids", {PROG_ID: ""})
+    _set(hkcu, r"Software\Classes\.epub", {"": PROG_ID, "Content Type": "application/epub+zip"})
+    for ext in OWN_TYPES + EXTRA_TYPES:
+        _set(hkcu, rf"Software\Classes\{ext}\OpenWithProgids", {PROG_ID: ""})
     _set(hkcu, APP_KEY, {"FriendlyAppName": "Читалка"})
-    _set(hkcu, APP_KEY + r"\SupportedTypes", {".fb2": "", ".zip": ""})
+    _set(hkcu, APP_KEY + r"\SupportedTypes", {ext: "" for ext in OWN_TYPES + EXTRA_TYPES + (".zip",)})
     _set(hkcu, APP_KEY + r"\shell\open\command", {"": open_cmd})
     # Windows видит у «книга.fb2.zip» только «.zip»: отбирать все архивы у Проводника нельзя,
     # поэтому для них пункт в меню правой кнопки, а скачанные открывает слежение.
@@ -118,7 +124,7 @@ def register() -> str:
     if choice and choice != PROG_ID:
         lines.append(f"Для .fb2 Windows сейчас выбирает {choice}: один раз выберите «Открыть с помощью → Читалка → Всегда».")
     else:
-        lines.append("Файлы .fb2 открываются Читалкой.")
+        lines.append("Файлы .fb2 и .epub открываются Читалкой, а TXT, DOCX и HTML — через «Открыть с помощью».")
     return "\n".join(lines)
 
 
@@ -128,17 +134,19 @@ def unregister() -> str:
     hkcu = winreg.HKEY_CURRENT_USER
     for path in (rf"Software\Classes\{PROG_ID}", APP_KEY, ZIP_VERB):
         _delete_tree(hkcu, path)
-    try:
-        with winreg.OpenKey(hkcu, r"Software\Classes\.fb2", 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
-            if winreg.QueryValueEx(key, "")[0] == PROG_ID:
-                winreg.DeleteValue(key, "")
-    except OSError:
-        pass
-    try:
-        with winreg.OpenKey(hkcu, r"Software\Classes\.fb2\OpenWithProgids", 0, winreg.KEY_WRITE) as key:
-            winreg.DeleteValue(key, PROG_ID)
-    except OSError:
-        pass
+    for ext in OWN_TYPES:
+        try:
+            with winreg.OpenKey(hkcu, rf"Software\Classes\{ext}", 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+                if winreg.QueryValueEx(key, "")[0] == PROG_ID:
+                    winreg.DeleteValue(key, "")
+        except OSError:
+            pass
+    for ext in OWN_TYPES + EXTRA_TYPES:
+        try:
+            with winreg.OpenKey(hkcu, rf"Software\Classes\{ext}\OpenWithProgids", 0, winreg.KEY_WRITE) as key:
+                winreg.DeleteValue(key, PROG_ID)
+        except OSError:
+            pass
     try:
         with winreg.OpenKey(hkcu, RUN_KEY, 0, winreg.KEY_WRITE) as key:
             winreg.DeleteValue(key, "Chitalka")

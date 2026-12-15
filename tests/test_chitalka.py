@@ -106,3 +106,38 @@ def test_reader_reports_bad_file(tmp_path):
     assert not reader.open(bad)
     assert reader.state()["error"]
     assert reader.state()["error"] == ""  # показываем один раз
+
+
+@pytest.mark.parametrize(
+    "suffix, writer",
+    [
+        (".epub", "epub.write"),
+        (".txt", "plain.write"),
+        (".docx", "word.write"),
+        (".html", "markup.write_html"),
+        (".md", "markup.write_markdown"),
+    ],
+)
+def test_render_opens_other_formats(tmp_path, suffix, writer):
+    from knigovert.formats import epub, markup, plain, word  # noqa: F401
+
+    module, name = writer.split(".")
+    path = tmp_path / f"книга{suffix}"
+    getattr(locals()[module], name)(sample_book(), path)
+    rendered = load(path)
+    assert rendered.blocks > 0
+    assert "Глава 1" in rendered.html
+
+
+def test_render_explains_pdf(tmp_path):
+    from knigovert.model import ConversionError
+
+    pdf = tmp_path / "скан.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    with pytest.raises(ConversionError, match="PDF"):
+        load(pdf)
+
+
+def test_watcher_opens_epub_but_not_txt():
+    assert is_book_file("Роман.epub")
+    assert not is_book_file("заметки.txt")

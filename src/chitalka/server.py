@@ -15,7 +15,7 @@ from knigovert.paths import FONTS_DIR
 
 from . import APP_NAME
 from .register import needs_register, register
-from .render import Rendered, is_book_file, load
+from .render import Rendered, load
 from .store import Store, book_key
 
 if getattr(sys, "frozen", False):
@@ -31,7 +31,10 @@ FONT_FILES = {
     "sans.ttf": "PT_Sans-Web-Regular.ttf",
     "sans-bold.ttf": "PT_Sans-Web-Bold.ttf",
 }
-STATIC = {"reader.css": "text/css", "reader.js": "text/javascript", "icon.svg": "image/svg+xml"}
+STATIC = {
+    "reader.css": "text/css", "reader.js": "text/javascript", "speech.js": "text/javascript",
+    "engine.js": "text/javascript", "icon.svg": "image/svg+xml",
+}
 
 
 class Reader:
@@ -65,8 +68,6 @@ class Reader:
             try:
                 if not path.is_file():
                     raise ConversionError(f"Файл не найден: {path}")
-                if not (is_book_file(path.name) or path.suffix.lower() == ".zip"):
-                    raise ConversionError("Читалка открывает книги FB2 и FB2 в архиве ZIP.")
                 rendered = load(path)
                 key = book_key(path)
             except ConversionError as error:

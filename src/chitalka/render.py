@@ -1,4 +1,4 @@
-"""Книга → страница для чтения. Разбор FB2 общий с Книговёртом."""
+"""Книга → страница для чтения. Разбор форматов общий с Книговёртом."""
 
 from __future__ import annotations
 
@@ -6,16 +6,41 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from knigovert.formats import fb2
+from knigovert.formats import epub, fb2, plain, word
+from knigovert.formats.markup import read_html, read_markdown
 from knigovert.formats.markup import blocks_to_html, esc
-from knigovert.model import Book, book_title, prepare_for_write
+from knigovert.model import Book, ConversionError, book_title, prepare_for_write
 
-BOOK_SUFFIX_RE = re.compile(r"\.fb2(\.zip)?$|\.zip$", re.IGNORECASE)
+BOOK_SUFFIX_RE = re.compile(r"\.(fb2\.zip|fb2|zip|epub|txt|docx|html?|md|markdown)$", re.IGNORECASE)
+
+READERS = {
+    ".fb2": fb2.read,
+    ".zip": fb2.read,  # «книга.fb2.zip» и просто архив с FB2 внутри
+    ".epub": epub.read,
+    ".txt": plain.read,
+    ".docx": word.read,
+    ".html": read_html,
+    ".htm": read_html,
+    ".md": read_markdown,
+    ".markdown": read_markdown,
+}
+UNSUPPORTED = {
+    ".pdf": "PDF Читалка пока не открывает. Его можно перевести в FB2 или EPUB в Книговёрте.",
+    ".doc": "Старый формат .doc не поддерживается: сохраните файл в Word как .docx.",
+    ".rtf": "Формат RTF не поддерживается: сохраните файл в Word как .docx.",
+    ".mobi": "Формат MOBI не поддерживается.",
+    ".djvu": "Формат DjVu не поддерживается.",
+}
 
 
 def is_book_file(name: str) -> bool:
+    """Книги, которые слежение открывает сразу после скачивания."""
     lower = name.lower()
-    return lower.endswith(".fb2") or lower.endswith(".fb2.zip")
+    return lower.endswith((".fb2", ".fb2.zip", ".epub"))
+
+
+def can_open(name: str) -> bool:
+    return Path(name).suffix.lower() in READERS
 
 
 @dataclass
@@ -29,8 +54,14 @@ class Rendered:
 
 
 def load(path: Path) -> Rendered:
-    """Читает FB2 или FB2 в архиве и собирает страницу. Ошибки — knigovert.model.ConversionError."""
-    return render(fb2.read(path))
+    """Читает книгу и собирает страницу. Ошибки — knigovert.model.ConversionError."""
+    suffix = path.suffix.lower()
+    if suffix in UNSUPPORTED:
+        raise ConversionError(UNSUPPORTED[suffix])
+    reader = READERS.get(suffix)
+    if reader is None:
+        raise ConversionError("Читалка открывает FB2, EPUB, TXT, DOCX, HTML и Markdown.")
+    return render(reader(path))
 
 
 def render(source: Book) -> Rendered:

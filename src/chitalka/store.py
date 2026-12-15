@@ -9,7 +9,9 @@ import threading
 import time
 from pathlib import Path
 
-DEFAULT_SETTINGS = {"theme": "light", "size": 20, "font": "serif", "width": 40, "spacing": 1.55}
+DEFAULT_SETTINGS = {
+    "theme": "light", "size": 20, "font": "serif", "width": 40, "spacing": 1.55, "voice": "", "rate": 1.0,
+}
 RECENT_LIMIT = 40
 
 

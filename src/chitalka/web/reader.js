@@ -14,6 +14,8 @@ let lastScroll = 0;
 // --- Сервер ---
 
 async function api(path, body) {
+  // На телефоне сервера нет: те же запросы обслуживает engine.js прямо в странице.
+  if (window.chitalkaBackend) return window.chitalkaBackend(path, body);
   const options = body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true,
   };
@@ -33,6 +35,11 @@ function applySettings() {
   document.body.classList.remove("theme-light", "theme-sepia", "theme-dark");
   document.body.classList.add("theme-" + settings.theme);
   bookEl.classList.toggle("font-sans", settings.font === "sans");
+  // На телефоне красим и строку состояния под фон страницы.
+  if (window.ChitalkaAndroid) {
+    const colors = { light: "#FBFAF7", sepia: "#F4ECD8", dark: "#19191B" };
+    window.ChitalkaAndroid.setTheme(colors[settings.theme] || colors.light, settings.theme === "dark");
+  }
   $("size-value").textContent = settings.size;
   const mark = (attr, value) => document.querySelectorAll(`[${attr}]`).forEach((b) => {
     b.classList.toggle("on", b.getAttribute(attr) === String(value));

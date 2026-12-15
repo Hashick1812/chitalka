@@ -13,6 +13,10 @@
     <span>Оглавление</span>
   </button>
   <div id="bar-title"></div>
+  <button id="btn-listen" class="bar-btn" title="Слушать книгу" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><path d="M4 15h3v5H4zM17 15h3v5h-3z"/></svg>
+    <span>Слушать</span>
+  </button>
   <button id="btn-open" class="bar-btn" title="Открыть книгу (Ctrl+O)">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg>
     <span>Открыть</span>
@@ -51,6 +55,10 @@
     <button data-width="40">Средне</button>
     <button data-width="52">Широко</button>
   </div>
+  <div class="row" id="voice-row" hidden>
+    <span class="label">Голос</span>
+    <select id="voice-select"></select>
+  </div>
   <div class="row">
     <span class="label">Строки</span>
     <button data-spacing="1.35">Плотно</button>
@@ -82,8 +90,28 @@
   <span id="status-percent"></span>
 </footer>
 
+<div id="player" hidden>
+  <button data-tts="prev" title="Предыдущий абзац">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5l-10 7 10 7z"/></svg>
+  </button>
+  <button data-tts="toggle" class="play" title="Пауза / продолжить">
+    <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>
+    <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>
+  </button>
+  <button data-tts="next" title="Следующий абзац">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l10 7-10 7z"/></svg>
+  </button>
+  <button data-tts="rate" class="txt" title="Скорость">1×</button>
+  <button data-tts="sleep" class="txt" title="Выключить через…">Таймер</button>
+  <button data-tts="stop" title="Закрыть плеер">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</div>
+
 <div id="note-pop" hidden></div>
 
+<script src="/static/engine.js"></script>
 <script src="/static/reader.js"></script>
+<script src="/static/speech.js"></script>
 </body>
 </html>

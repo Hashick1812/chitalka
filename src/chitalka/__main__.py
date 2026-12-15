@@ -111,7 +111,7 @@ def run_window(reader: Reader, store: Store, url: str, title: str) -> bool:
         result = window.create_file_dialog(
             webview.FileDialog.OPEN,
             directory=str(Path.home() / "Downloads"),
-            file_types=("Книги FB2 (*.fb2;*.zip)", "Все файлы (*.*)"),
+            file_types=("Книги (*.fb2;*.zip;*.epub;*.txt;*.docx;*.html;*.htm;*.md)", "Все файлы (*.*)"),
         )
         return result[0] if result else None
 
